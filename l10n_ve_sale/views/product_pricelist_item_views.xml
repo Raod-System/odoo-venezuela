@@ -29,10 +29,8 @@
         <field name="mode">primary</field>
         <field name="inherit_id" ref="product.product_pricelist_item_tree_view_from_product" />
         <field name="arch" type="xml">
-            <field name="name" position="replace">
-            </field>
             <field name="product_tmpl_id" position="attributes">
-                <attribute name="invisible">false</attribute>
+                <attribute name="column_invisible">0</attribute>
             </field>
             <field name="price_with_tax" position="replace" />
             <field name="min_quantity" position="attributes">

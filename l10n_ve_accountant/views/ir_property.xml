@@ -1,6 +1,11 @@
 
 <odoo>
 
+    <!--
+        Commented out: ir.property view no longer exists in Odoo 18.0
+        This view was replacing company_id with itself, which had no effect anyway.
+    -->
+    <!--
     <record id="ir_property_view_inherit_l10n_ve_accountant" model="ir.ui.view">
         <field name="name">ir.property.view.form.inherit</field>
         <field name="model">ir.property</field>
@@ -11,5 +16,6 @@
             </field>
         </field>
     </record>
+    -->
 
 </odoo>

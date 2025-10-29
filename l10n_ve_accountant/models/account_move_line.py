@@ -192,7 +192,7 @@ class AccountMoveLine(models.Model):
                 continue
 
             if (
-                line.currency_id == line.company_id.currency_foreign_id
+                line.currency_id == line.company_id.foreign_currency_id
                 and line.amount_currency
             ):
                 line.foreign_debit = (
@@ -225,7 +225,7 @@ class AccountMoveLine(models.Model):
                 # 6 Case: Not Invoice
                 # In this case, we need to calculate the foreign debit and credit with rate
                 foreign_lines = line.move_id.line_ids.filtered(
-                    lambda l: l.currency_id == l.company_id.currency_foreign_id
+                    lambda l: l.currency_id == l.company_id.foreign_currency_id
                 )
                 currency_lines = line.move_id.line_ids.filtered(
                     lambda l: l.currency_id == l.company_id.currency_id
@@ -442,48 +442,6 @@ class AccountMoveLine(models.Model):
                 }
             )
 
-    @api.depends(
-        "foreign_inverse_rate",
-        "foreign_currency_id",
-        "foreign_rate",
-        "foreign_price",
-    )
-    def _compute_all_tax(self):
-        res = super(AccountMoveLine, self)._compute_all_tax()
-        for line in self:
-            sign = line.move_id.direction_sign
-
-            if line.display_type == "product" and line.move_id.is_invoice(True):
-                amount_currency = sign * line.foreign_price * (1 - line.discount / 100)
-                handle_price_include = True
-                quantity = line.quantity
-            else:
-                amount_currency = (
-                    line.amount_currency * line.move_id.foreign_inverse_rate
-                )
-                handle_price_include = False
-                quantity = 1
-
-            compute_all_currency = line.tax_ids.compute_all(
-                amount_currency,
-                currency=line.foreign_currency_id,
-                quantity=quantity,
-                product=line.product_id,
-                partner=line.move_id.partner_id or line.partner_id,
-                is_refund=line.is_refund,
-                handle_price_include=handle_price_include,
-                include_caba_tags=line.move_id.always_tax_exigible,
-                fixed_multiplicator=sign,
-            )
-
-            for tax in compute_all_currency["taxes"]:
-                for key in list(line.compute_all_tax.keys()):
-                    if not key.get("tax_repartition_line_id", False):
-                        continue
-
-                    if tax["tax_repartition_line_id"] == key["tax_repartition_line_id"]:
-                        line.compute_all_tax[key]["foreign_balance"] = tax["amount"]
-        return res
 
     @api.onchange("quantity")
     def _onchange_quantity(self):

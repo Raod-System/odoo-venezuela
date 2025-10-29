@@ -3,35 +3,33 @@
     <field name="name">mail.tracking.value.audit.logs</field>
     <field name="model">mail.tracking.value</field>
     <field name="arch" type="xml">
-      <tree string="Audit logs lines">
-        <field name="model" />
-        <field name="field" />
-        <field name="author_id" />
-        <field name="field_type" />
-        <field name="new_value_char" />
-        <field name="old_value_char" />
-        <field name="new_value_datetime" />
-        <field name="old_value_datetime" />
-        <field name="new_value_float" />
-        <field name="old_value_float" />
-        <field name="new_value_integer" />
-        <field name="old_value_integer" />
-        <field name="new_value_text" />
-        <field name="old_value_text" />
-        <field name="new_value_monetary" />
-        <field name="old_value_monetary" />
-      </tree>
+      <list string="Audit logs lines">
+        <field name="field_id" />
+        <field name="mail_message_id" />
+        <field name="old_value_char" optional="hide" />
+        <field name="new_value_char" optional="hide" />
+        <field name="old_value_datetime" optional="hide" />
+        <field name="new_value_datetime" optional="hide" />
+        <field name="old_value_float" optional="hide" />
+        <field name="new_value_float" optional="hide" />
+        <field name="old_value_integer" optional="hide" />
+        <field name="new_value_integer" optional="hide" />
+        <field name="old_value_text" optional="hide" />
+        <field name="new_value_text" optional="hide" />
+        <field name="currency_id" optional="hide" />
+      </list>
     </field>
   </record>
 
   <record id="l10n_ve_auditlog_lines_search" model="ir.ui.view">
     <field name="name">l10n_ve.mail.tracking.value.audits.search</field>
-    <field name="model">mail.message</field>
+    <field name="model">mail.tracking.value</field>
     <field name="arch" type="xml">
       <search string="Audit logs Search">
-        <filter name="model" domain="[]" context="{'group_by': 'model'}" />
-        <filter name="date" domain="[]" context="{'group_by': 'date:day'}" />
-        <filter name="author" domain="[]" context="{'group_by': 'author_id'}" />
+        <field name="field_id" />
+        <field name="mail_message_id" />
+        <filter name="field" domain="[]" context="{'group_by': 'field_id'}" />
+        <filter name="message" domain="[]" context="{'group_by': 'mail_message_id'}" />
       </search>
     </field>
   </record>
@@ -39,7 +37,7 @@
   <record model="ir.actions.act_window" id="l10n_ve_mail_tracking_value_audits_action">
     <field name="name">Audit logs lines</field>
     <field name="res_model">mail.tracking.value</field>
-    <field name="view_mode">tree,form</field>
-    <field name="domain">[('model', 'in', ('account.move','account.payment','account.retention'))]</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('mail_message_id.model', 'in', ('account.move','account.payment','account.retention'))]</field>
   </record>
 </odoo>
