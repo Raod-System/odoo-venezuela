@@ -43,8 +43,20 @@ class AccountTax(models.Model):
             "foreign_formatted_amount_untaxed": str
             "foreign_formatted_amount_total": str
         """
-        foreign_currency = self.env.company.currency_foreign_id or False
+        try:
+            foreign_currency = self.env.company.foreign_currency_id or False
+        except Exception as e:
+            _logger.error(f"[TAX TOTALS] Error accessing foreign_currency_id: {e}")
+            raise
+
+        _logger.info(f"[TAX TOTALS] Computing tax totals for company: {self.env.company.name}")
+        _logger.info(f"[TAX TOTALS] foreign_currency_id field exists: {hasattr(self.env.company, 'foreign_currency_id')}")
+        _logger.info(f"[TAX TOTALS] foreign_currency_id value: {foreign_currency}")
+        _logger.info(f"[TAX TOTALS] foreign_currency_id is False/None: {not foreign_currency}")
+
         if not foreign_currency:
+            _logger.error(f"[TAX TOTALS] No foreign currency configured! Raising ValidationError")
+            _logger.error(f"[TAX TOTALS] Company fields: {self.env.company._fields.keys()}")
             raise ValidationError(_("No foreign currency configured in the company"))
 
         # Base Currency
@@ -124,54 +136,84 @@ class AccountTax(models.Model):
         return res
 
     def get_foreign_base_tax_lines(self, base_lines, tax_lines, currency):
+        """Convert base lines to foreign currency values for tax computation."""
         foreign_base_lines = [line.copy() for line in base_lines if line]
-        foreign_tax_lines = None
-        if tax_lines:
-            foreign_tax_lines = [line.copy() for line in tax_lines if line]
-        taxes = []
-        for base_line in foreign_base_lines:
-            is_exists_foreign_price = "foreign_price" in base_line["record"]
 
-            if is_exists_foreign_price:
-                base_line["price_unit"] = base_line["record"].foreign_price
-                base_line["price_subtotal"] = base_line["record"].foreign_subtotal
-                base_line["currency"] = currency
+        for base_line in foreign_base_lines:
+            # Check if this is from _prepare_tax_totals (has 'record') or _get_tax_totals_summary (has 'line')
+            record = base_line.get("record") or base_line.get("line")
+            if not record:
+                _logger.warning(f"[GET FOREIGN BASE] No record/line found in base_line, keys: {base_line.keys()}")
+                continue
+
+            # Check if the record has foreign currency fields
+            has_foreign_price = hasattr(record, 'foreign_price') and record.foreign_price
+            has_foreign_subtotal = hasattr(record, 'foreign_subtotal') and record.foreign_subtotal
+
+            if has_foreign_price and has_foreign_subtotal:
+                # Use foreign currency values
+                base_line["price_unit"] = record.foreign_price
+                base_line["price_subtotal"] = record.foreign_subtotal
             else:
-                base_line["price_unit"] = base_line["record"].price_unit
-                base_line["price_subtotal"] = base_line["record"].price_subtotal
-                base_line["currency"] = base_line["record"].currency_id
+                # Convert from base currency to foreign currency using rate
+                if hasattr(record, 'foreign_inverse_rate') and record.foreign_inverse_rate:
+                    rate = record.foreign_inverse_rate
+                    base_line["price_unit"] = record.price_unit * rate
+                    base_line["price_subtotal"] = record.price_subtotal * rate
+                else:
+                    # No conversion available, use base values
+                    base_line["price_unit"] = record.price_unit
+                    base_line["price_subtotal"] = record.price_subtotal
 
-            if base_line["taxes"]:
-                taxes.append(
-                    {
-                        "tax": base_line["taxes"][0],
-                        "price": base_line["price_unit"],
-                        "base": base_line["price_subtotal"],
-                    }
-                )
+        # For _get_tax_totals_summary, we don't need to handle tax_lines
+        # The parent method will recompute them from base_lines
+        return foreign_base_lines, None
 
-        tax_values_list = []
-        for base_line in foreign_base_lines:
-            tax_values_list += self._compute_taxes_for_single_line(base_line)[1]
+    @api.model
+    def _get_tax_totals_summary(self, base_lines, currency, company, cash_rounding=None):
+        """
+        Override to add foreign currency totals for sale/purchase orders.
+        This method is used by sale and purchase orders instead of _prepare_tax_totals.
+        """
+        _logger.info(f"[TAX TOTALS SUMMARY] _get_tax_totals_summary called")
 
-        round_globally = self.env.company.tax_calculation_rounding_method == "round_globally"
+        # Get base totals from parent
+        res = super()._get_tax_totals_summary(base_lines, currency, company, cash_rounding)
 
-        if foreign_tax_lines:
-            for tax_line in foreign_tax_lines:
-                tax_line["currency"] = currency
-                tax_line["tax_amount"] = 0.0
-                amount = 0.0
-                for tax in tax_values_list:
-                    if tax["tax_repartition_line"].id == tax_line["tax_repartition_line"].id:
-                        if not round_globally:
-                            amount += float_round(
-                                tax["amount"], precision_digits=currency.decimal_places
-                            )
-                        else:
-                            amount += tax["amount"]
+        _logger.info(f"[TAX TOTALS SUMMARY] Base res keys: {list(res.keys())}")
+        _logger.info(f"[TAX TOTALS SUMMARY] Has subtotals_order: {'subtotals_order' in res}")
+        _logger.info(f"[TAX TOTALS SUMMARY] Has groups_by_subtotal: {'groups_by_subtotal' in res}")
 
-                tax_line["tax_amount"] = float_round(
-                    amount, precision_digits=currency.decimal_places
-                )
+        try:
+            foreign_currency = company.foreign_currency_id or False
+        except Exception as e:
+            _logger.error(f"[TAX TOTALS SUMMARY] Error accessing foreign_currency_id: {e}")
+            return res
 
-        return foreign_base_lines, foreign_tax_lines
+        _logger.info(f"[TAX TOTALS SUMMARY] foreign_currency: {foreign_currency}")
+
+        if not foreign_currency:
+            _logger.warning(f"[TAX TOTALS SUMMARY] No foreign currency configured, returning base totals only")
+            return res
+
+        # Compute foreign currency totals
+        foreign_base_lines, _ = self.get_foreign_base_tax_lines(base_lines, None, foreign_currency)
+        foreign_res = super()._get_tax_totals_summary(foreign_base_lines, foreign_currency, company, cash_rounding)
+
+        # Add foreign currency fields to result
+        res["foreign_amount_untaxed"] = foreign_res.get("base_amount_currency", 0.0)
+        res["foreign_amount_total"] = foreign_res.get("total_amount_currency", 0.0)
+        res["foreign_formatted_amount_untaxed"] = formatLang(
+            self.env, res["foreign_amount_untaxed"], currency_obj=foreign_currency
+        )
+        res["foreign_formatted_amount_total"] = formatLang(
+            self.env, res["foreign_amount_total"], currency_obj=foreign_currency
+        )
+
+        # Add additional foreign currency data for the frontend
+        res["foreign_subtotals"] = foreign_res.get("subtotals", [])
+        res["groups_by_foreign_subtotal"] = foreign_res.get("groups_by_subtotal", {})
+        res["foreign_subtotals_order"] = foreign_res.get("subtotals_order", {})
+
+        _logger.info(f"[TAX TOTALS SUMMARY] Added foreign totals to result")
+        return res

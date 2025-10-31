@@ -703,10 +703,11 @@ class AccountMove(models.Model):
                 vat = str(move.partner_id.vat) if move.partner_id.vat else ''
             move.vat = vat.upper()
 
-    @api.depends("invoice_date")
+    @api.depends("invoice_date", "date")
     def _compute_rate(self):
         """
         Compute the rate of the invoice using the compute_rate method of the res.currency.rate model.
+        Uses invoice_date for sales documents and date for purchase documents.
         """
         self._compute_rate_for_documents(
             self.filtered(lambda m: m.is_sale_document(include_receipts=True)),
@@ -788,7 +789,7 @@ class AccountMove(models.Model):
     @api.onchange("foreign_inverse_rate")
     def _onchange_foreign_inverse_rate(self):
         """
-        Onchange the foreign rate and compute the foreign inverse rate
+        Onchange the foreign rate and compute the foreign inverse rate.
         """
         if self.foreign_inverse_rate < 0:
             raise ValidationError(_("The rate entered cannot be negative."))

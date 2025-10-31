@@ -1,4 +1,4 @@
-from odoo import models, _
+from odoo import api, models, _
 from odoo.tools.misc import formatLang
 from odoo.tools.float_utils import float_round, float_is_zero
 
@@ -34,7 +34,9 @@ class AccountTax(models.Model):
             - foreign_amount_total_igtf: float
             - formatted_foreign_amount_total_igtf: str
         """
+        _logger.info(f"[IGTF] _prepare_tax_totals called - starting IGTF computation")
         res = super()._prepare_tax_totals(base_lines, currency, tax_lines)
+        _logger.info(f"[IGTF] super()._prepare_tax_totals returned successfully")
 
         invoice = self.env["account.move"]
         order = False
@@ -53,7 +55,7 @@ class AccountTax(models.Model):
             if base_line["record"]._name == "sale.order.line":
                 order = base_line["record"].order_id
 
-        foreign_currency = self.env.company.currency_foreign_id
+        foreign_currency = self.env.company.foreign_currency_id
         rate = 0
 
         if type_model == "account.move.line":
@@ -157,6 +159,8 @@ class AccountTax(models.Model):
         )
         res["igtf"]["is_igtf_suggested"] = is_igtf_suggested
 
+        _logger.info(f"[IGTF] IGTF data added to res: apply_igtf={apply_igtf}, igtf_base_amount={igtf_base_amount}")
+        _logger.info(f"[IGTF] Returning res with igtf key present: {'igtf' in res}")
         return res
 
     def process_payments_to_igtf(self,invoice):
@@ -184,4 +188,129 @@ class AccountTax(models.Model):
         total_amount_to_igtf = sum(amount_to_igtf)  # Calcular la suma de los montos
 
         return total_amount_to_igtf
+
+    @api.model
+    def _get_tax_totals_summary(self, base_lines, currency, company, cash_rounding=None):
+        """
+        Override to add IGTF data for sale/purchase orders.
+        This method is used by sale and purchase orders instead of _prepare_tax_totals.
+        """
+        _logger.info(f"[IGTF SUMMARY] _get_tax_totals_summary called")
+
+        # Get base totals from parent (which includes foreign currency totals from l10n_ve_tax)
+        res = super()._get_tax_totals_summary(base_lines, currency, company, cash_rounding)
+
+        _logger.info(f"[IGTF SUMMARY] Base res keys: {list(res.keys())}")
+
+        # Determine if we're dealing with a sale or purchase order
+        order = False
+        type_model = ""
+
+        for base_line in base_lines:
+            line = base_line.get("line")
+            if line:
+                type_model = line._name
+                if type_model == "sale.order.line":
+                    order = line.order_id
+                    break
+                elif type_model == "purchase.order.line":
+                    order = line.order_id
+                    break
+
+        _logger.info(f"[IGTF SUMMARY] type_model: {type_model}, order: {order}")
+
+        if not order:
+            _logger.warning(f"[IGTF SUMMARY] No order found, skipping IGTF computation")
+            # Initialize empty IGTF data so the key exists
+            res["igtf"] = {
+                "apply_igtf": False,
+                "name": "",
+                "igtf_base_amount": 0,
+                "igtf_amount": 0,
+                "foreign_igtf_amount": 0,
+                "foreign_igtf_base_amount": 0,
+                "formatted_igtf_amount": "",
+                "formatted_igtf_base_amount": "",
+                "formatted_foreign_igtf_amount": "",
+                "formatted_foreign_igtf_base_amount": "",
+                "is_igtf_suggested": False,
+            }
+            return res
+
+        foreign_currency = company.foreign_currency_id
+        rate = order.foreign_inverse_rate if hasattr(order, 'foreign_inverse_rate') else 0
+
+        float_igtf_percentage = company.igtf_percentage
+        igtf_percentage = (float_igtf_percentage or 0) / 100
+
+        apply_igtf = False
+        base_igtf = 0
+        foreign_base_igtf = 0
+        is_igtf_suggested = False
+
+        # Check if IGTF should be suggested for this order type
+        if type_model == "sale.order.line" and company.show_igtf_suggested_sale_order:
+            is_igtf_suggested = True
+            base_igtf = res.get("total_amount_currency", 0) or res.get("amount_total", 0)
+            foreign_base_igtf = res.get("foreign_amount_total", 0)
+
+        # Round values
+        igtf_base_amount = float_round(base_igtf or 0, precision_rounding=currency.rounding)
+        igtf_foreign_base_amount = float_round(
+            foreign_base_igtf or 0, precision_rounding=foreign_currency.rounding if foreign_currency else 0.01
+        )
+
+        if not float_is_zero(igtf_base_amount, precision_rounding=currency.rounding):
+            apply_igtf = True
+
+        foreign_igtf_base_amount = igtf_foreign_base_amount
+
+        igtf_amount = float_round(
+            igtf_base_amount * igtf_percentage, precision_rounding=currency.rounding
+        )
+        foreign_igtf_amount = float_round(
+            igtf_amount * rate if rate else 0,
+            precision_rounding=foreign_currency.rounding if foreign_currency else 0.01,
+        )
+
+        # Add IGTF data to result
+        res["igtf"] = {
+            "apply_igtf": apply_igtf,
+            "name": f"{float_igtf_percentage} %",
+            "igtf_base_amount": igtf_base_amount,
+            "igtf_amount": igtf_amount,
+            "foreign_igtf_amount": foreign_igtf_amount,
+            "foreign_igtf_base_amount": foreign_igtf_base_amount,
+            "formatted_igtf_amount": formatLang(self.env, igtf_amount, currency_obj=currency),
+            "formatted_igtf_base_amount": formatLang(self.env, igtf_base_amount, currency_obj=currency),
+            "formatted_foreign_igtf_amount": formatLang(
+                self.env, foreign_igtf_amount, currency_obj=foreign_currency
+            ) if foreign_currency else "",
+            "formatted_foreign_igtf_base_amount": formatLang(
+                self.env, foreign_igtf_base_amount, currency_obj=foreign_currency
+            ) if foreign_currency else "",
+            "is_igtf_suggested": is_igtf_suggested,
+        }
+
+        # Add total with IGTF
+        res["amount_total_igtf"] = float_round(
+            res.get("total_amount_currency", 0) + igtf_amount, precision_rounding=currency.rounding
+        )
+        res["formatted_amount_total_igtf"] = formatLang(
+            self.env, res["amount_total_igtf"], currency_obj=currency
+        )
+
+        if foreign_currency:
+            res["foreign_amount_total_igtf"] = float_round(
+                res.get("foreign_amount_total", 0) + foreign_igtf_amount,
+                precision_rounding=foreign_currency.rounding,
+            )
+            res["formatted_foreign_amount_total_igtf"] = formatLang(
+                self.env, res["foreign_amount_total_igtf"], currency_obj=foreign_currency
+            )
+
+        _logger.info(f"[IGTF SUMMARY] Added IGTF data: apply_igtf={apply_igtf}, igtf_base_amount={igtf_base_amount}")
+        _logger.info(f"[IGTF SUMMARY] Returning res with igtf key present: {'igtf' in res}")
+
+        return res
 

@@ -23,7 +23,10 @@ class SaleOrder(models.Model):
         type = int
             The id of the foreign currency of the company
         """
-        return self.env.company.currency_foreign_id.id or False
+        currency_id = self.env.company.foreign_currency_id.id or False
+        _logger.info(f"[SALE ORDER DEFAULT] default_alternate_currency returning: {currency_id}")
+        _logger.info(f"[SALE ORDER DEFAULT] company.foreign_currency_id: {self.env.company.foreign_currency_id}")
+        return currency_id
 
     foreign_currency_id = fields.Many2one(
         "res.currency",
@@ -174,7 +177,7 @@ class SaleOrder(models.Model):
             The view of the account move form with the foreign currency symbol added to the page title
         """
         foreign_currency_symbol = ""
-        foreign_currency_id = self.env.company.currency_foreign_id
+        foreign_currency_id = self.env.company.foreign_currency_id
         res = super().get_view(view_id, view_type, **options)
 
         if foreign_currency_id:
@@ -201,7 +204,19 @@ class SaleOrder(models.Model):
         "foreign_rate",
     )
     def _compute_tax_totals(self):
-        return super()._compute_tax_totals()
+        import logging
+        _logger = logging.getLogger(__name__)
+        _logger.info(f"[SALE ORDER] _compute_tax_totals called for order: {self.name}")
+        result = super()._compute_tax_totals()
+        _logger.info(f"[SALE ORDER] _compute_tax_totals completed")
+        for order in self:
+            if order.tax_totals:
+                _logger.info(f"[SALE ORDER] tax_totals keys: {list(order.tax_totals.keys())}")
+                _logger.info(f"[SALE ORDER] Has foreign_amount_total: {'foreign_amount_total' in order.tax_totals}")
+                _logger.info(f"[SALE ORDER] Has igtf: {'igtf' in order.tax_totals}")
+            else:
+                _logger.warning(f"[SALE ORDER] tax_totals is None/False!")
+        return result
 
     @api.depends("partner_id")
     def _compute_vat(self):
@@ -229,10 +244,12 @@ class SaleOrder(models.Model):
         Compute the rate of the sale order using the compute_rate method of the res.currency.rate
         model.
         """
+        _logger.info(f"[SALE ORDER RATE] _compute_rate called for {len(self)} orders")
         Rate = self.env["res.currency.rate"]
         # If the user doesn't want to update the foreign rate using the date order, then don't
         # compute the rate when it is not zero.
         for sale in self:
+            _logger.info(f"[SALE ORDER RATE] Processing order: {sale.name}, foreign_currency_id: {sale.foreign_currency_id}")
             if (
                 sale.manually_set_rate
                 or "website_id" in sale._fields
@@ -251,8 +268,10 @@ class SaleOrder(models.Model):
                 sale.foreign_currency_id.id,
                 sale.date_order.date() or fields.Date.today(),
             )
+            _logger.info(f"[SALE ORDER RATE] rate_values: {rate_values}")
             sale.foreign_rate = rate_values.get("foreign_rate", 0)
             sale.foreign_inverse_rate = rate_values.get("foreign_inverse_rate", 0)
+            _logger.info(f"[SALE ORDER RATE] Set foreign_rate={sale.foreign_rate}, foreign_inverse_rate={sale.foreign_inverse_rate}")
 
     @api.onchange("foreign_rate")
     def _onchange_foreign_rate(self):
@@ -292,13 +311,29 @@ class SaleOrder(models.Model):
 
         It also sends the custom rate of the order to the invoice
         """
+        import logging
+        _logger = logging.getLogger(__name__)
+
+        _logger.info(f"[SALE ORDER] _create_invoices called for orders: {self.mapped('name')}")
+        _logger.info(f"  grouped={grouped}, final={final}, date={date}")
+
         invoices = self.env["account.move"]
         for order in self:
+            _logger.info(f"[SALE ORDER] Processing order {order.name}")
             invoiceable_lines = order._get_invoiceable_lines(final)
-            while len(invoiceable_lines) != 0:
-                invoices |= super()._create_invoices(grouped, final, date)
-                invoiceable_lines = order._get_invoiceable_lines(final)
+            _logger.info(f"  Invoiceable lines: {len(invoiceable_lines)} lines")
 
+            iteration = 0
+            while len(invoiceable_lines) != 0:
+                iteration += 1
+                _logger.info(f"  Iteration {iteration}: Creating invoice...")
+                new_invoices = super()._create_invoices(grouped, final, date)
+                _logger.info(f"  Created invoices: {new_invoices.mapped('name')}")
+                invoices |= new_invoices
+                invoiceable_lines = order._get_invoiceable_lines(final)
+                _logger.info(f"  Remaining invoiceable lines: {len(invoiceable_lines)}")
+
+        _logger.info(f"[SALE ORDER] Total invoices created: {invoices.mapped('name')}")
         return invoices
 
     def _prepare_invoice(self):
@@ -326,13 +361,26 @@ class SaleOrder(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        _logger.info(f"[SALE ORDER CREATE] create called with vals_list: {vals_list}")
         res = super().create(vals_list)
+        _logger.info(f"[SALE ORDER CREATE] super().create returned {len(res)} orders")
         for sale in res:
+            _logger.info(f"[SALE ORDER CREATE] Processing created order: {sale.name}")
+            _logger.info(f"[SALE ORDER CREATE] After create - foreign_rate: {sale.foreign_rate}, foreign_inverse_rate: {sale.foreign_inverse_rate}")
             Rate = self.env["res.currency.rate"]
             rate_values = Rate.compute_rate(
                 sale.foreign_currency_id.id, sale.date_order or fields.Date.today()
             )
             last_foreign_rate = rate_values.get("foreign_rate", 0)
+            _logger.info(f"[SALE ORDER CREATE] Computed rate_values: {rate_values}")
+
+            # Set the computed rate values on the order if they weren't set by the compute method
+            if not sale.foreign_rate and not sale.foreign_inverse_rate:
+                _logger.info(f"[SALE ORDER CREATE] Setting rate values on order")
+                sale.foreign_rate = rate_values.get("foreign_rate", 0)
+                sale.foreign_inverse_rate = rate_values.get("foreign_inverse_rate", 0)
+                _logger.info(f"[SALE ORDER CREATE] After setting - foreign_rate: {sale.foreign_rate}, foreign_inverse_rate: {sale.foreign_inverse_rate}")
+
             if sale.manually_set_rate and sale.foreign_rate != last_foreign_rate:
                 sale.message_post(
                     body=_(
@@ -340,12 +388,17 @@ class SaleOrder(models.Model):
                     )
                     % ({"rate": sale.foreign_rate, "last_rate": last_foreign_rate})
                 )
+        _logger.info(f"[SALE ORDER CREATE] Returning created orders")
         return res
 
     def write(self, vals):
+        _logger.info(f"[SALE ORDER WRITE] write called on order: {self.name if self else 'NewID'}")
+        _logger.info(f"[SALE ORDER WRITE] vals: {vals}")
+        _logger.info(f"[SALE ORDER WRITE] Before write - foreign_rate: {self.foreign_rate if self else 'N/A'}, foreign_inverse_rate: {self.foreign_inverse_rate if self else 'N/A'}")
         if vals.get("foreign_rate", False):
             vals.update({"last_foreign_rate": self.foreign_rate})
         res = super().write(vals)
+        _logger.info(f"[SALE ORDER WRITE] After write - foreign_rate: {self.foreign_rate}, foreign_inverse_rate: {self.foreign_inverse_rate}")
         if (
             vals.get("foreign_rate", False)
             and self.manually_set_rate

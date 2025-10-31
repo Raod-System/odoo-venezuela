@@ -262,7 +262,10 @@ class AccountMoveRetention(models.Model):
     def _compute_rate_for_documents(self, documents, is_sale):
         res = super()._compute_rate_for_documents(documents, is_sale)
         for move in documents:
-            if move.payment_id.is_retention:
-                move.foreign_rate = move.payment_id.foreign_rate
-                move.foreign_inverse_rate = move.payment_id.foreign_rate
+            # Check if this move is from a retention payment
+            # In Odoo 18, payment -> move is payment.move_id, but move -> payment doesn't have a direct field
+            payment = self.env["account.payment"].search([("move_id", "=", move.id)], limit=1)
+            if payment and hasattr(payment, 'is_retention') and payment.is_retention:
+                move.foreign_rate = payment.foreign_rate
+                move.foreign_inverse_rate = payment.foreign_inverse_rate
         return res

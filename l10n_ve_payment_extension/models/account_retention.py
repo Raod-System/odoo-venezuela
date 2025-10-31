@@ -23,7 +23,7 @@ class AccountRetention(models.Model):
     )
     foreign_currency_id = fields.Many2one(
         "res.currency",
-        default=lambda self: self.env.company.currency_foreign_id.id,
+        default=lambda self: self.env.company.foreign_currency_id.id,
     )
     base_currency_is_vef = fields.Boolean(
         default=lambda self: self.env.company.currency_id == self.env.ref("base.VEF"),
@@ -862,31 +862,66 @@ class AccountRetention(models.Model):
 
         withholding_amount = invoice_id.partner_id.withholding_type_id.value
         lines_data = []
-        subtotals_name = invoice_id.tax_totals["subtotals"][0]["name"]
-        tax_groups = zip(
-            invoice_id.tax_totals["groups_by_subtotal"][subtotals_name],
-            invoice_id.tax_totals["groups_by_foreign_subtotal"][subtotals_name],
-        )
+
+        # Check if tax_totals has the required structure
+        if not invoice_id.tax_totals:
+            # Force recomputation of tax_totals for invoices
+            invoice_id._compute_tax_totals()
+
+        # In Odoo 18, the structure changed from groups_by_subtotal to subtotals with tax_groups
+        # We need to extract tax groups from the new structure
+        if "subtotals" not in invoice_id.tax_totals or not invoice_id.tax_totals["subtotals"]:
+            raise UserError(_(
+                "The invoice %s has no tax subtotals information."
+            ) % invoice_id.name)
+
+        # Get tax groups from the first subtotal (usually "Untaxed Amount")
+        base_subtotal = invoice_id.tax_totals["subtotals"][0]
+        tax_groups_list = base_subtotal.get("tax_groups", [])
+
+        # For foreign currency, we need to get it from foreign_subtotals if it exists
+        foreign_tax_groups_list = []
+        if "foreign_subtotals" in invoice_id.tax_totals and invoice_id.tax_totals["foreign_subtotals"]:
+            foreign_subtotal = invoice_id.tax_totals["foreign_subtotals"][0]
+            foreign_tax_groups_list = foreign_subtotal.get("tax_groups", [])
+
+        # If foreign tax groups don't exist, duplicate the base tax groups
+        if not foreign_tax_groups_list:
+            foreign_tax_groups_list = tax_groups_list
+
+        # Zip the tax groups together
+        tax_groups = zip(tax_groups_list, foreign_tax_groups_list)
         for tax_group, foreign_tax_group in tax_groups:
-            taxes = tax_ids.filtered(lambda l: l.tax_group_id.id == tax_group["tax_group_id"])
+            # In Odoo 18, the field names changed:
+            # - tax_group_id -> id
+            # - tax_group_amount -> tax_amount_currency
+            # - tax_group_base_amount -> base_amount_currency
+            tax_group_id = tax_group.get("id") or tax_group.get("tax_group_id")
+            tax_amount = tax_group.get("tax_amount_currency") or tax_group.get("tax_group_amount", 0)
+            base_amount = tax_group.get("base_amount_currency") or tax_group.get("tax_group_base_amount", 0)
+
+            foreign_tax_amount = foreign_tax_group.get("tax_amount_currency") or foreign_tax_group.get("tax_group_amount", 0)
+            foreign_base_amount = foreign_tax_group.get("base_amount_currency") or foreign_tax_group.get("tax_group_base_amount", 0)
+
+            taxes = tax_ids.filtered(lambda l: l.tax_group_id.id == tax_group_id)
             if not taxes:
                 continue
             tax = taxes[0]
-            retention_amount = tax_group["tax_group_amount"] * (withholding_amount / 100)
+            retention_amount = tax_amount * (withholding_amount / 100)
             line_data = {
                 "name": _("Iva Retention"),
                 "invoice_type": invoice_id.move_type,
                 "move_id": invoice_id.id,
                 "payment_id": payment.id if payment else None,
                 "aliquot": tax.amount,
-                "iva_amount": tax_group["tax_group_amount"],
-                "invoice_total": invoice_id.tax_totals["amount_total"],
+                "iva_amount": tax_amount,
+                "invoice_total": invoice_id.tax_totals.get("total_amount_currency") or invoice_id.tax_totals.get("amount_total", 0),
                 "related_percentage_tax_base": withholding_amount,
-                "invoice_amount": tax_group["tax_group_base_amount"],
+                "invoice_amount": base_amount,
                 "foreign_currency_rate": invoice_id.foreign_rate,
-                "foreign_invoice_amount": foreign_tax_group["tax_group_base_amount"],
-                "foreign_iva_amount": foreign_tax_group["tax_group_amount"],
-                "foreign_invoice_total": invoice_id.tax_totals["foreign_amount_total"],
+                "foreign_invoice_amount": foreign_base_amount,
+                "foreign_iva_amount": foreign_tax_amount,
+                "foreign_invoice_total": invoice_id.tax_totals.get("foreign_amount_total", 0),
             }
             if invoice_id.move_type == "out_invoice":
                 line_data["retention_amount"] = 0.0

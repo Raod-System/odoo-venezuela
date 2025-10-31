@@ -25,4 +25,4 @@ class ResCompany(models.Model):
             is_valid_update_date = str(usd_rate_bcv[1]) == str(current_date)
             if not is_valid_update_date:
                 return
-            return {"USD": (1, usd_rate_bcv[1]), "VEF": usd_rate_bcv}
+            return {"USD": (1, usd_rate_bcv[1]), "VES": usd_rate_bcv}

@@ -120,9 +120,9 @@ class AccountMove(models.Model):
             amount = 0
             if line_id:
                 line = self.env["account.move.line"].browse([line_id])
-                payment_id = line.move_id.payment_id
+                # In Odoo 18, payment -> move is payment.move_id, but move -> payment doesn't have a direct field
+                payment_id = self.env["account.payment"].search([("move_id", "=", line.move_id.id)], limit=1)
                 if payment_id and payment_id.is_igtf_on_foreign_exchange:
-                    payment_id = line.move_id.payment_id
                     bi_igtf = payment_id.get_bi_igtf()
                     if initial_residual <= bi_igtf and bi_igtf >= record.amount_total:
                         record.bi_igtf = min(record.bi_igtf + bi_igtf,record.amount_total)
@@ -156,14 +156,15 @@ class AccountMove(models.Model):
 
         partial = self.env["account.partial.reconcile"].browse(partial_id)
 
-        payment_credit = partial.credit_move_id.payment_id
-        payment_debit = partial.debit_move_id.payment_id
+        # In Odoo 18, payment -> move is payment.move_id, but move -> payment doesn't have a direct field
+        payment_credit = self.env["account.payment"].search([("move_id", "=", partial.credit_move_id.id)], limit=1)
+        payment_debit = self.env["account.payment"].search([("move_id", "=", partial.debit_move_id.id)], limit=1)
 
-        move_credit = partial.credit_move_id.payment_id.reconciled_invoice_ids
-        move_debit = partial.debit_move_id.payment_id.reconciled_invoice_ids
+        move_credit = payment_credit.reconciled_invoice_ids if payment_credit else self.env['account.move']
+        move_debit = payment_debit.reconciled_invoice_ids if payment_debit else self.env['account.move']
 
-        reverse_move_credit = partial.credit_move_id.payment_id.reconciled_bill_ids
-        reverse_move_debit = partial.debit_move_id.payment_id.reconciled_bill_ids
+        reverse_move_credit = payment_credit.reconciled_bill_ids if payment_credit else self.env['account.move']
+        reverse_move_debit = payment_debit.reconciled_bill_ids if payment_debit else self.env['account.move']
 
         for move in move_credit:
             if (
@@ -171,7 +172,7 @@ class AccountMove(models.Model):
                 and move
                 and move.bi_igtf > 0
             ):
-                amount = partial.credit_move_id.payment_id.amount
+                amount = payment_credit.amount
                 if self.env.company.currency_id.id == self.env.ref("base.VEF").id:
                     amount = amount * move.foreign_rate
                 result = move.bi_igtf - amount
@@ -187,7 +188,7 @@ class AccountMove(models.Model):
                 and move
                 and move.bi_igtf > 0
             ):
-                amount = partial.debit_move_id.payment_id.amount
+                amount = payment_debit.amount
                 if self.env.company.currency_id.id == self.env.ref("base.VEF").id:
                     amount = amount * move.foreign_rate
                 result = move.bi_igtf - amount
@@ -204,7 +205,7 @@ class AccountMove(models.Model):
                 and reverse_credit
                 and reverse_credit.bi_igtf > 0
             ):
-                amount = partial.credit_move_id.payment_id.amount
+                amount = payment_credit.amount
                 if self.env.company.currency_id.id == self.env.ref("base.VEF").id:
                     amount = amount * reverse_credit.foreign_rate
                 result = reverse_credit.bi_igtf - amount
@@ -216,12 +217,12 @@ class AccountMove(models.Model):
 
         for reverse_debit in reverse_move_debit:
             if (
-                
+
                 payment_debit.is_igtf_on_foreign_exchange
                 and reverse_debit
                 and reverse_debit.bi_igtf > 0
             ):
-                amount = partial.debit_move_id.payment_id.amount
+                amount = payment_debit.amount
                 if self.env.company.currency_id.id == self.env.ref("base.VEF").id:
                     amount = amount * reverse_debit.foreign_rate
                 result = reverse_debit.bi_igtf - amount

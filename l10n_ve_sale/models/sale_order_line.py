@@ -43,12 +43,21 @@ class SaleOrderLine(models.Model):
     @api.depends("price_unit", "foreign_inverse_rate")
     def _compute_foreign_price(self):
         for line in self:
+            _logger.info(f"[ORDER LINE] _compute_foreign_price called for line: {line.product_id.name if line.product_id else 'No product'}")
+            _logger.info(f"[ORDER LINE] order_id: {line.order_id.name if line.order_id else 'No order'}")
+            _logger.info(f"[ORDER LINE] price_unit: {line.price_unit}")
+            _logger.info(f"[ORDER LINE] foreign_inverse_rate (from field): {line.foreign_inverse_rate}")
+            _logger.info(f"[ORDER LINE] order_id.foreign_inverse_rate: {line.order_id.foreign_inverse_rate if line.order_id else 'No order'}")
             line.foreign_price = line.price_unit * line.foreign_inverse_rate
+            _logger.info(f"[ORDER LINE] Computed foreign_price: {line.foreign_price}")
 
     @api.depends("product_uom_qty", "foreign_price", "discount")
     def _compute_foreign_subtotal(self):
         for line in self:
+            _logger.info(f"[ORDER LINE] _compute_foreign_subtotal called for line: {line.product_id.name if line.product_id else 'No product'}")
+            _logger.info(f"[ORDER LINE] foreign_price: {line.foreign_price}, product_uom_qty: {line.product_uom_qty}, discount: {line.discount}")
             line_discount_price_unit = line.foreign_price * (
                 1 - (line.discount / 100.0)
             )
             line.foreign_subtotal = line_discount_price_unit * line.product_uom_qty
+            _logger.info(f"[ORDER LINE] Computed foreign_subtotal: {line.foreign_subtotal}")

@@ -10,7 +10,7 @@ class AccountPaymentRegister(models.TransientModel):
         "res.currency", default=lambda self: self.env.company.currency_id
     )
     foreign_currency_id = fields.Many2one(
-        "res.currency", default=lambda self: self.env.company.currency_foreign_id
+        "res.currency", default=lambda self: self.env.company.foreign_currency_id
     )
 
     is_out_invoice = fields.Boolean()
@@ -60,7 +60,12 @@ class AccountPaymentRegister(models.TransientModel):
         self.journal_id = self.env.company.iva_customer_retention_journal_id.id
         self.edit_retention_fields = False
         move_ids = self._context.get("active_ids", [])
-        invoices = self.env["account.move"].browse(move_ids)
+        # Filter out invalid IDs - only browse existing moves
+        existing_move_ids = self.env["account.move"].search([("id", "in", move_ids)]).ids
+        if not existing_move_ids:
+            # Try to get moves from line_ids if active_ids is not valid
+            existing_move_ids = self.line_ids.move_id.ids if self.line_ids else []
+        invoices = self.env["account.move"].browse(existing_move_ids)
 
         lines = self._load_iva_retention_lines(invoices)
         return lines

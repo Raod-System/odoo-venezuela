@@ -6,7 +6,7 @@
         t-inherit-mode="extension" 
         owl="1">
         <xpath expr="//t[@t-as='taxGroup']" position="after">
-            <t t-if="totals.igtf.apply_igtf &amp;&amp; !totals.igtf.is_igtf_suggested">
+            <t t-if="totals.igtf and totals.igtf.apply_igtf and !totals.igtf.is_igtf_suggested">
                 <tr>
                     <td class="o_td_label">
                         <label class="o_form_label o_tax_total_label">
@@ -34,7 +34,7 @@
         </xpath>
 
         <xpath expr="//tbody" position="inside">
-            <t t-if="totals.igtf.apply_igtf &amp;&amp; !!totals.igtf.is_igtf_suggested">
+            <t t-if="totals.igtf and totals.igtf.apply_igtf and !!totals.igtf.is_igtf_suggested">
                 <tr>
                     <td class="o_td_label">
                         <label class="o_form_label o_tax_total_label">
@@ -66,7 +66,7 @@
                     </td>
                 </tr>
             </t>
-            <tr>
+            <tr t-if="totals.formatted_foreign_amount_total_igtf">
                 <td class="o_td_label">
                     <label class="o_form_label o_tax_total_label">Total with IGTF</label>
                 </td>
@@ -88,7 +88,7 @@
         t-inherit-mode="extension" 
         owl="1">
         <xpath expr="//t[@t-as='taxGroup']" position="after">
-            <t t-if="totals.igtf.apply_igtf &amp;&amp; !totals.igtf.is_igtf_suggested">
+            <t t-if="totals.igtf and totals.igtf.apply_igtf and !totals.igtf.is_igtf_suggested">
                 <tr>
                     <td class="o_td_label">
                         <label class="o_form_label o_tax_total_label">BI IGTF</label>
@@ -115,7 +115,7 @@
         </xpath>
 
         <xpath expr="//tbody" position="inside">
-            <t t-if="totals.igtf.apply_igtf &amp;&amp; !!totals.igtf.is_igtf_suggested">
+            <t t-if="totals.igtf and totals.igtf.apply_igtf and !!totals.igtf.is_igtf_suggested">
                 <tr>
                     <td class="o_td_label">
                         <label class="o_form_label o_tax_total_label">
@@ -146,7 +146,7 @@
                     </td>
                 </tr>
             </t>
-            <tr>
+            <tr t-if="totals.formatted_amount_total_igtf">
                 <td class="o_td_label">
                     <label class="o_form_label o_tax_total_label">Total with IGTF</label>
                 </td>

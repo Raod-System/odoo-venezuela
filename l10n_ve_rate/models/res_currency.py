@@ -16,13 +16,10 @@ class ResCurrency(models.Model):
         """
         if date is None:
             date = fields.Date.today()
-        if company is None:
-            company = self.rate_ids.company_id
         self, to_currency = self or to_currency, to_currency or self
         assert self, "convert amount from unknown currency"
         assert to_currency, "convert amount to unknown currency"
-        assert company, "convert amount from unknown company"
-        assert date, "convert amount from unknown date"
+        # Note: company can be None, _get_conversion_rate will handle it
         # apply conversion rate
         if self == to_currency:
             to_amount = from_amount

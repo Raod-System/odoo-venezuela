@@ -150,112 +150,53 @@ class AccountMoveLine(models.Model):
     @api.depends(
         "debit",
         "credit",
-        "foreign_subtotal",
-        "foreign_balance",
-        "amount_currency",
+        "balance",
+        "foreign_inverse_rate",
+        "move_id.foreign_inverse_rate",
+        "display_type",
         "not_foreign_recalculate",
         "foreign_debit_adjustment",
         "foreign_credit_adjustment",
     )
     def _compute_foreign_debit_credit(self):
+        """
+        Compute foreign debit and credit by converting standard debit/credit using foreign_inverse_rate.
+        This mimics Odoo's standard approach: debit/credit are derived from balance.
+        """
         for line in self:
+            # Skip if marked to not recalculate
             if line.not_foreign_recalculate:
                 continue
 
-            if line.display_type in ("payment_term", "tax"):
-                line.foreign_debit = (
-                    abs(line.foreign_balance) if line.foreign_balance > 0 else 0.0
-                )
-                line.foreign_credit = (
-                    abs(line.foreign_balance) if line.foreign_balance < 0 else 0.0
-                )
-                # 1 Case: Payment Term
-                # In this case, we don't want to calculate the foreign debit and credit
-                continue
-
-            if line.display_type in ("line_section", "line_note"):
-                line.foreign_debit = line.foreign_credit = 0.0
-                # 2 Case: not Product
-                # In this case, we don't want to calculate the foreign debit and credit
-                continue
-
+            # Handle manual adjustments first
             if line.foreign_debit_adjustment:
                 line.foreign_debit = abs(line.foreign_debit_adjustment)
-                # 3 Case: Foreign Debit Adjustment
-                # In this case, we need to set the foreign debit manually
+                line.foreign_credit = 0.0
                 continue
 
             if line.foreign_credit_adjustment:
                 line.foreign_credit = abs(line.foreign_credit_adjustment)
-                # 4 Case: Foreign Credit Adjustment
-                # In this case, we need to set the foreign credit manually
+                line.foreign_debit = 0.0
                 continue
 
-            if (
-                line.currency_id == line.company_id.foreign_currency_id
-                and line.amount_currency
-            ):
-                line.foreign_debit = (
-                    abs(line.amount_currency) if line.amount_currency > 0 else 0.0
-                )
-                line.foreign_credit = (
-                    abs(line.amount_currency) if line.amount_currency < 0 else 0.0
-                )
+            # For display lines without financial impact
+            if line.display_type in ("line_section", "line_note"):
+                line.foreign_debit = line.foreign_credit = 0.0
                 continue
 
-            if (
-                line.move_id.payment_id
-                and "retention_foreign_amount" in self.env["account.payment"]._fields
-                and line.move_id.payment_id.is_retention
-            ):
-                # 5 Case: Retention
-                # In this case, we need to set the foreign debit and credit of the retention
-                if not line.currency_id.is_zero(line.debit):
-                    line.foreign_debit = (
-                        line.move_id.payment_id.retention_foreign_amount
-                    )
-                    continue
-                if not line.currency_id.is_zero(line.credit):
-                    line.foreign_credit = (
-                        line.move_id.payment_id.retention_foreign_amount
-                    )
-                    continue
+            # Default approach: convert standard debit/credit using the foreign inverse rate
+            # This is the Odoo way - simple and consistent
+            # foreign_inverse_rate converts VES → USD by multiplication
+            # Example: 1,725 VES * 0.0206 (rate) = 35.54 USD
+            rate = line.foreign_inverse_rate or line.move_id.foreign_inverse_rate
 
-            if not line.move_id.is_invoice(include_receipts=True):
-                # 6 Case: Not Invoice
-                # In this case, we need to calculate the foreign debit and credit with rate
-                foreign_lines = line.move_id.line_ids.filtered(
-                    lambda l: l.currency_id == l.company_id.foreign_currency_id
-                )
-                currency_lines = line.move_id.line_ids.filtered(
-                    lambda l: l.currency_id == l.company_id.currency_id
-                )
-
-                balance = sum((foreign_lines).mapped("amount_currency"))
-                if balance and len(currency_lines) == 1:
-                    line.foreign_debit = abs(balance) if balance < 0 else 0.0
-                    line.foreign_credit = abs(balance) if balance > 0 else 0.0
-                    continue
-
-                line.foreign_debit = line.debit * line.foreign_inverse_rate
-                line.foreign_credit = line.credit * line.foreign_inverse_rate
-                continue
-
-            if line.display_type == "product":
-                # 7 Case: Product
-                # In this case, we need to calculate the foreign debit and credit with subtotal
-                sign = line.move_id.direction_sign * -1
-                amount = line.foreign_subtotal * sign
-                line.foreign_debit = abs(amount) if amount < 0 else 0.0
-                line.foreign_credit = abs(amount) if amount > 0 else 0.0
-                continue
-
-            line.foreign_debit = (
-                abs(line.foreign_balance) if line.foreign_balance < 0 else 0.0
-            )
-            line.foreign_credit = (
-                abs(line.foreign_balance) if line.foreign_balance > 0 else 0.0
-            )
+            if rate:
+                line.foreign_debit = line.debit * rate
+                line.foreign_credit = line.credit * rate
+            else:
+                # No rate available, keep at zero
+                line.foreign_debit = 0.0
+                line.foreign_credit = 0.0
 
     @api.depends("foreign_credit", "foreign_debit")
     def _compute_foreign_balance(self):

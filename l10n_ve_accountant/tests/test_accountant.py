@@ -16,7 +16,7 @@ class TestAccountant(TransactionCase):
         self.company = self.env.ref("base.main_company")
         self.company.write({
             "currency_id": self.currency_usd.id,
-            "currency_foreign_id": self.currency_vef.id,
+            "foreign_currency_id": self.currency_vef.id,
         })
         self.Journal = self.env['account.journal']
         self.Move = self.env['account.move']
@@ -378,5 +378,4 @@ class TestAccountant(TransactionCase):
         # Line remains unchanged
         l1 = move.invoice_line_ids.filtered(lambda l: l.name == 'L1 Old Journal Acc')
         self.assertEqual(l1.account_id.id, self.account_credito.id)
-
 
