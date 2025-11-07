@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import models, fields, api, _
+from odoo import models 
 from odoo.addons.account.models.chart_template import template
 
 
@@ -14,7 +14,7 @@ class AccountChartTemplate(models.AbstractModel):
             "property_account_payable_id": "account_activa_account_2122001",
             "property_account_expense_categ_id": "account_activa_account_7151001",
             "property_account_income_categ_id": "account_activa_account_5111001",
-            "name": _("Venezuela - Binaural"),
+            "name": 'Binaural',
         }
 
     @template("ve_binaural", "res.company")
